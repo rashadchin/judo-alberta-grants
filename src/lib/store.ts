@@ -56,6 +56,32 @@ const LEGACY_STATUS: Record<string, Status> = {
   Submitted: "Sent",
 };
 
+export const MAX_NEEDED_PER_GRANT = 40;
+const MAX_ACTIVITY_ROWS = 200;
+
+async function recordActivity(
+  stage: string,
+  grantId: string | null,
+  kind: string,
+  summary: string,
+  actor: string,
+): Promise<void> {
+  await sql(
+    "insert into activity (stage, grant_id, kind, summary, actor) values ($1, $2, $3, $4, $5)",
+    [stage, grantId, kind, summary, actor],
+  );
+  await sql(
+    `delete from activity
+     where stage = $1
+       and id not in (
+         select id from (
+           select id from activity where stage = $1 order by created_at desc, id desc limit $2
+         ) recent
+       )`,
+    [stage, MAX_ACTIVITY_ROWS],
+  );
+}
+
 function asIso(value: Date | string | null): string | null {
   if (!value) return null;
   const date = value instanceof Date ? value : new Date(value);
@@ -236,10 +262,7 @@ export async function saveWork(input: {
   const summary = input.pdfDraftLink !== undefined && input.status === undefined && input.owner === undefined && input.notes === undefined
     ? `${record.program}: PDF draft ${next.pdfDraftLink ? "link saved" : "cleared"}`
     : `${record.program}: ${next.status}${next.owner ? `, owner ${next.owner}` : ""}`;
-  await sql(
-    "insert into activity (stage, grant_id, kind, summary, actor) values ($1, $2, $3, $4, $5)",
-    [input.stage, input.grantId, "work", summary, input.actor],
-  );
+  await recordActivity(input.stage, input.grantId, "work", summary, input.actor);
   return next;
 }
 
@@ -307,15 +330,22 @@ export async function addNeeded(input: {
   actor: string;
 }): Promise<NeededItem> {
   if (!catalogById.has(input.grantId)) throw new Error("Unknown grant");
+  const existing = await loadNeeded(input.stage, input.grantId);
+  if (existing.length >= MAX_NEEDED_PER_GRANT) {
+    throw new Error("NEEDED_LIMIT");
+  }
   const id = `need-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   await sql(
     `insert into needed_items (stage, id, grant_id, text, assignee, done, seeded, updated_at, updated_by)
      values ($1, $2, $3, $4, $5, false, false, now(), $6)`,
     [input.stage, id, input.grantId, input.text, input.assignee, input.actor],
   );
-  await sql(
-    "insert into activity (stage, grant_id, kind, summary, actor) values ($1, $2, $3, $4, $5)",
-    [input.stage, input.grantId, "needed", `Needed by ${input.assignee}: ${input.text}`, input.actor],
+  await recordActivity(
+    input.stage,
+    input.grantId,
+    "needed",
+    `Needed by ${input.assignee}: ${input.text}`,
+    input.actor,
   );
   return {
     id,
@@ -358,9 +388,12 @@ export async function updateNeeded(input: {
        updated_by = excluded.updated_by`,
     [input.stage, next.id, next.grantId, next.text, next.assignee, next.done, next.seeded, input.actor],
   );
-  await sql(
-    "insert into activity (stage, grant_id, kind, summary, actor) values ($1, $2, $3, $4, $5)",
-    [input.stage, next.grantId, "needed", `${next.done ? "Done" : "Open"}: ${next.text} (${next.assignee})`, input.actor],
+  await recordActivity(
+    input.stage,
+    next.grantId,
+    "needed",
+    `${next.done ? "Done" : "Open"}: ${next.text} (${next.assignee})`,
+    input.actor,
   );
   return next;
 }
@@ -382,15 +415,12 @@ export async function saveChecklist(input: {
        checked_at = excluded.checked_at`,
     [input.stage, input.itemId, input.checked, input.actor],
   );
-  await sql(
-    "insert into activity (stage, grant_id, kind, summary, actor) values ($1, $2, $3, $4, $5)",
-    [
-      input.stage,
-      null,
-      "checklist",
-      `${input.checked ? "Checked" : "Unchecked"}: ${item.text}`,
-      input.actor,
-    ],
+  await recordActivity(
+    input.stage,
+    null,
+    "checklist",
+    `${input.checked ? "Checked" : "Unchecked"}: ${item.text}`,
+    input.actor,
   );
   return {
     id: item.id,

@@ -1,6 +1,6 @@
 import { cleanName } from "@/lib/actor";
 import { jsonError, jsonOk, readJson, readText, requireActor, requireGrantId } from "@/lib/api";
-import { addNeeded, loadNeeded, stageOf } from "@/lib/store";
+import { addNeeded, loadNeeded, MAX_NEEDED_PER_GRANT, stageOf } from "@/lib/store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -40,7 +40,10 @@ export async function POST(request: Request, { params }: Params) {
       actor,
     });
     return jsonOk({ item }, 201);
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.message === "NEEDED_LIMIT") {
+      return jsonError(`This grant already has ${MAX_NEEDED_PER_GRANT} needed items.`);
+    }
     return jsonError("Could not add this needed item.", 500);
   }
 }

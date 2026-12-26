@@ -12,9 +12,15 @@ export function jsonOk(body: unknown, status = 200) {
   return Response.json(body, { status, headers: { "cache-control": "private, no-store" } });
 }
 
+const MAX_JSON_BYTES = 32_768;
+
 export async function readJson(request: Request): Promise<Record<string, unknown> | null> {
   try {
-    const body = await request.json();
+    const length = Number(request.headers.get("content-length") ?? "0");
+    if (Number.isFinite(length) && length > MAX_JSON_BYTES) return null;
+    const text = await request.text();
+    if (text.length > MAX_JSON_BYTES) return null;
+    const body = JSON.parse(text) as unknown;
     if (!body || typeof body !== "object") return null;
     return body as Record<string, unknown>;
   } catch {

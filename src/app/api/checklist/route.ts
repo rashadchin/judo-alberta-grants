@@ -1,4 +1,5 @@
 import { resolveActor } from "@/lib/actor";
+import { readJson } from "@/lib/api";
 import { checklistItems } from "@/lib/checklist";
 import { saveChecklist, stageOf } from "@/lib/store";
 
@@ -6,16 +7,10 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function PATCH(request: Request) {
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
+  const data = await readJson(request);
+  if (!data) {
     return Response.json({ error: "Send a JSON body." }, { status: 400 });
   }
-  if (!body || typeof body !== "object") {
-    return Response.json({ error: "Send a JSON body." }, { status: 400 });
-  }
-  const data = body as Record<string, unknown>;
   const itemId = typeof data.itemId === "string" ? data.itemId : "";
   if (!checklistItems.some((item) => item.id === itemId)) {
     return Response.json({ error: "Unknown checklist item." }, { status: 400 });
